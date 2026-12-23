@@ -1,13 +1,12 @@
 // The whole interface. It knows nothing about Obsidian or files: `host` supplies those.
 //
-// host.focus    {data:{sessions,goals}, save()->bool}
+// host.focus    {data:{sessions,goals,kinds}, save()->bool}
 // host.plans    {data:{plans}, save()->bool}
 // host.journal  {exists(), open, entries, unlock(pin), create(pin), save()->bool, lock()}
 // host.icon(el,name)
 function createApp(root, host) {
   const doc = root.ownerDocument, win = doc.defaultView
   const focus = host.focus, journal = host.journal, calendar = host.calendar
-  const KINDS = ['Academic', 'Project']
   const LOCK_AFTER = 300000
   const DAY = 86400000
 
@@ -38,7 +37,21 @@ function createApp(root, host) {
   }
 
   // ---------- sessions ----------
-  const kindOf = s => s?.category === 'Project' ? 'Project' : 'Academic'
+  // Focus types: {id, name, color, gone}. A session stores the id, so renaming a type never touches the sessions.
+  // A deleted type that has sessions stays in the list as `gone`, to keep their name and color.
+  // Records from before types could be chosen have none saved, and used these two.
+  const FIRST_KINDS = [{id: 'Academic', name: 'Academic', color: 'accent'}, {id: 'Project', name: 'Project', color: 'green'}]
+  const COLORS = [['accent', 'Theme color'], ['green', 'Green'], ['orange', 'Orange'], ['violet', 'Violet'], ['pink', 'Pink'], ['teal', 'Teal'], ['yellow', 'Yellow'], ['red', 'Red'], ['blue', 'Blue'], ['gray', 'Gray']]
+  const MAX_KINDS = 8
+  const allKinds = () => focus.data.kinds?.length ? focus.data.kinds : focus.data.sessions.length ? FIRST_KINDS : []
+  const isNew = () => !allKinds().length
+  const kindIds = () => allKinds().filter(k => !k.gone).map(k => k.id)
+  const kindName = id => allKinds().find(k => k.id === id)?.name || ''
+  const kindOf = s => {
+    const all = allKinds(), id = s?.category || 'Academic'
+    return all.some(k => k.id === id) ? id : all[0]?.id
+  }
+  const chosen = () => kindIds().includes(state.kind) ? state.kind : kindIds()[0]
   const paused = s => s.breaks.at(-1)?.[1] === null
   const active = () => {
     const s = focus.data.sessions[0]
@@ -55,11 +68,11 @@ function createApp(root, host) {
     const rows = focus.data.sessions
       .filter(s => !s.deleted && s.start >= lo && s.start < hi)
       .map(s => ({s, ...metrics(s, now)}))
-    const sum = {Academic: 0, Project: 0}
+    const sum = Object.fromEntries(allKinds().map(k => [k.id, 0]))
     for (const r of rows) sum[kindOf(r.s)] += r.focus
     const goal = (focus.data.goals[date] || 0) * 60000
-    // The daily goal counts Academic time only.
-    return {rows, ...sum, total: sum.Academic + sum.Project, goal, percent: goal ? Math.floor(sum.Academic * 100 / goal) : 0}
+    const total = rows.reduce((t, r) => t + r.focus, 0)
+    return {rows, sum, total, goal, percent: goal ? Math.floor(total * 100 / goal) : 0}
   }
   // The stretches of focus between breaks.
   function stretches(s, now) {
@@ -79,7 +92,7 @@ function createApp(root, host) {
   // ---------- state ----------
   const state = {
     date: dayOf(), view: 'day', range: 7, end: null, only: null, chart: 'lines', immersive: false, trash: false,
-    adding: null, kind: 'Academic', draft: '', planKind: 'To-do', planText: '', planDue: null,
+    adding: null, kind: null, setup: [], typeText: '', typeColor: null, typeError: '', draft: '', planKind: 'To-do', planText: '', planDue: null,
     edits: new Map(), last: Date.now()
   }
   let dirty = false, pending = null, live = [], frame = 0, dead = false
@@ -108,7 +121,10 @@ function createApp(root, host) {
   const segmented = (label, options, value, pick) =>
     h('div', {class: 'hm-seg', role: 'group', 'aria-label': label}, options.map(([id, text]) =>
       h('button', {type: 'button', 'aria-pressed': String(id === value), onclick: () => pick(id)}, text)))
-  const kindPicker = (value, pick) => segmented('Focus type', KINDS.map(k => [k, k]), value, pick)
+  const dot = (id, cls = '') => h('i', {class: 'hm-dot ' + cls, style: tint(id)})
+  // A session being edited can still have a deleted type.
+  const kindPicker = (value, pick) => segmented('Focus type', [...kindIds(), ...(kindIds().includes(value) ? [] : [value])].map(k => [k, [dot(k), kindName(k)]]), value, pick)
+  const shares = (sum, top) => allKinds().map(({id}) => sum[id] > 0 && h('i', {style: `${tint(id)};width:${sum[id] / top * 100}%`}))
   function svg(parent, tag, attrs, text) {
     const el = doc.createElementNS('http://www.w3.org/2000/svg', tag)
     for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v)
@@ -116,7 +132,11 @@ function createApp(root, host) {
     parent.append(el)
     return el
   }
-  const ink = kind => kind === 'Project' ? 'var(--hm-project)' : 'var(--hm-academic)'
+  const paint = color => /^#[0-9a-f]{6}$/i.test(color) ? color : `var(--hm-${COLORS.some(c => c[0] === color) ? color : 'accent'})`
+  const ink = id => paint(allKinds().find(k => k.id === id)?.color)
+  const tint = id => '--kind:' + ink(id)
+  // Lines differ by dash as well as color.
+  const dashes = id => ['', '6 5', '2 5', '12 5', '12 4 2 4', '4 3', '8 3 2 3 2 3', '1 4'][allKinds().findIndex(k => k.id === id) % 8]
 
   const rail = h('nav', {class: 'hm-rail', 'aria-label': 'Sections'}), page = h('div', {class: 'hm-page'})
   const tip = h('div', {class: 'hm-tip', hidden: true})
@@ -154,13 +174,16 @@ function createApp(root, host) {
     anchor.setAttribute('aria-expanded', 'false')
     if (refocus) anchor.focus({preventScroll: true})
   }
-  function openPopover(anchor, el) {
+  function openPopover(anchor, el, left) {
     closePopover()
     page.append(el)
     popover = {el, anchor}
     anchor.setAttribute('aria-expanded', 'true')
+    placePopover(anchor, el, left)
+  }
+  function placePopover(anchor, el, left) {
     const box = page.getBoundingClientRect(), a = anchor.getBoundingClientRect()
-    el.style.left = Math.max(8, Math.min(a.right - box.left - el.offsetWidth, page.clientWidth - el.offsetWidth - 8)) + 'px'
+    el.style.left = Math.max(8, Math.min(left ? a.left - box.left : a.right - box.left - el.offsetWidth, page.clientWidth - el.offsetWidth - 8)) + 'px'
     const below = a.bottom - box.top + 6, above = a.top - box.top - el.offsetHeight - 6
     el.style.top = page.scrollTop + (below + el.offsetHeight > page.clientHeight && above > 0 ? above : below) + 'px'
   }
@@ -206,7 +229,7 @@ function createApp(root, host) {
             class: d === dayOf() ? 'today' : '', style: i ? null : 'grid-column:' + (lead + 1),
             'aria-label': pretty(d, {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'}) + (marks && sums[i].total ? ', ' + short(sums[i].total) + ' focus' : '') + (wrote ? ', has a journal entry' : ''),
             onclick: () => choose(d)}, String(i + 1), wrote && h('i', {class: 'dot'}),
-          marks && sums[i].total > 0 && h('span', {class: 'hm-wb'}, KINDS.map(k => sums[i][k] > 0 && h('i', {class: k, style: 'width:' + sums[i][k] / top * 100 + '%'}))))
+          marks && sums[i].total > 0 && h('span', {class: 'hm-wb'}, shares(sums[i].sum, top)))
         }))
       }
       const today = dayOf()
@@ -279,7 +302,8 @@ function createApp(root, host) {
   // ---------- focus actions ----------
   function start() {
     if (active()) return
-    focus.data.sessions.unshift({start: Date.now(), end: null, category: state.kind, note: state.draft.trim(), breaks: []})
+    if (isNew()) return render()
+    focus.data.sessions.unshift({start: Date.now(), end: null, category: chosen(), note: state.draft.trim(), breaks: []})
     if (!saveFocus()) { focus.data.sessions.shift(); return }
     state.draft = ''
     if (state.date !== dayOf()) setDate(dayOf())
@@ -301,7 +325,7 @@ function createApp(root, host) {
     s.end = now
     saveFocus()
     state.immersive = false
-    toast(short(metrics(s, now).focus) + ' of ' + kindOf(s) + ' focus recorded')
+    toast(short(metrics(s, now).focus) + ' of ' + kindName(kindOf(s)) + ' focus recorded')
     render()
   }
   function overlaps(from, to, except) {
@@ -332,6 +356,7 @@ function createApp(root, host) {
   function show(view) {
     if (!saveJournal()) return
     if (view !== 'settings' && !state.cloud?.busy) state.cloud = null
+    Object.assign(state, {typeText: '', typeColor: null, typeError: ''})
     state.view = view
     render()
     page.scrollTop = 0
@@ -400,8 +425,8 @@ function createApp(root, host) {
       },
       h('span', {class: 'hm-wd'}, pretty(d, {weekday: 'short'})),
       h('span', {class: 'hm-wn'}, String(+d.slice(8)), wrote && h('i')),
-      h('span', {class: 'hm-wb'}, KINDS.map(k => sums[i][k] > 0 && h('i', {class: k, style: 'width:' + sums[i][k] / top * 100 + '%'}))))
-      hover(el, () => [short(sums[i].total) + ' focus', ...KINDS.filter(k => sums[i][k]).map(k => k + ' ' + short(sums[i][k])), ...(wrote ? ['Journal entry'] : [])])
+      h('span', {class: 'hm-wb'}, shares(sums[i].sum, top)))
+      hover(el, () => [short(sums[i].total) + ' focus', ...allKinds().filter(k => sums[i].sum[k.id]).map(k => k.name + ' ' + short(sums[i].sum[k.id])), ...(wrote ? ['Journal entry'] : [])])
       return el
     }))
   }
@@ -440,11 +465,11 @@ function createApp(root, host) {
       }))
       for (const {s} of info.rows) {
         const end = s.end ?? now
-        track.append(h('i', {class: 'hm-thread ' + kindOf(s), style: `left:${at(s.start)}%;width:${at(end) - at(s.start)}%`}))
+        track.append(h('i', {class: 'hm-thread', style: `${tint(kindOf(s))};left:${at(s.start)}%;width:${at(end) - at(s.start)}%`}))
         stretches(s, now).forEach(([a, b], i) => {
           if (a >= hi) return
           const el = h('button', {
-            type: 'button', class: 'hm-block ' + kindOf(s) + (s.end == null ? ' live' : ''), style: `left:${at(a)}%;width:${at(b) - at(a)}%`,
+            type: 'button', class: 'hm-block' + (s.end == null ? ' live' : ''), style: `${tint(kindOf(s))};left:${at(a)}%;width:${at(b) - at(a)}%`,
             tabindex: i ? '-1' : null, 'aria-label': `${nameOf(s)}, ${time(s.start)} to ${s.end == null ? 'now' : time(end)}`,
             onclick: () => {
               const card = root.querySelector(`[data-session="${s.start}"]`)
@@ -453,7 +478,7 @@ function createApp(root, host) {
               setTimeout(() => card?.classList.remove('flash'), 900)
             }
           })
-          hover(el, () => [nameOf(s), `${time(s.start)} – ${s.end == null ? 'now' : time(end)}`, `${kindOf(s)}, ${short(metrics(s, Date.now()).focus)} focus`])
+          hover(el, () => [nameOf(s), `${time(s.start)} – ${s.end == null ? 'now' : time(end)}`, `${kindName(kindOf(s))}, ${short(metrics(s, Date.now()).focus)} focus`])
           track.append(el)
         })
       }
@@ -625,9 +650,10 @@ function createApp(root, host) {
         t.textContent = clock(m.focus)
         rest.textContent = 'Break ' + clock(m.rest)
       })
-      card.classList.add(kindOf(s))
+      card.classList.add('running')
+      card.setAttribute('style', tint(kindOf(s)))
       card.append(
-        h('div', {class: 'hm-line'}, h('span', {class: 'hm-state'}, h('i', {class: 'hm-dot ' + kindOf(s) + (paused(s) ? ' rest' : '')}), paused(s) ? 'On break' : kindOf(s)), h('span', {class: 'hm-gap'}), rest,
+        h('div', {class: 'hm-line'}, h('span', {class: 'hm-state'}, dot(kindOf(s), paused(s) ? 'rest' : ''), paused(s) ? 'On break' : kindName(kindOf(s))), h('span', {class: 'hm-gap'}), rest,
           iconButton('maximize-2', 'Session mode', () => { state.immersive = true; render() })),
         t, h('p', null, nameOf(s)),
         h('div', {class: 'hm-line'}, button(paused(s) ? 'Resume' : 'Pause', togglePause), button('Stop', stop, 'primary')))
@@ -636,7 +662,7 @@ function createApp(root, host) {
     const note = h('input', {type: 'text', maxlength: '500', value: state.draft, placeholder: 'What are you working on?', 'aria-label': 'What are you working on?'})
     note.oninput = () => { state.draft = note.value }
     card.append(
-      h('div', {class: 'hm-line'}, kindPicker(state.kind, k => { state.kind = k; render() }), h('span', {class: 'hm-gap'}),
+      h('div', {class: 'hm-line'}, kindPicker(chosen(), k => { state.kind = k; render() }), h('span', {class: 'hm-gap'}),
         iconButton('maximize-2', 'Session mode', () => { state.immersive = true; render() })),
       h('div', {class: 'hm-clock idle'}, '00:00:00'),
       h('form', {class: 'hm-line', onsubmit: e => { e.preventDefault(); start() }}, note, h('button', {type: 'submit', class: 'hm-b primary'}, 'Start')))
@@ -646,7 +672,7 @@ function createApp(root, host) {
   function goalLine() {
     const date = state.date
     const show = () => focus.data.goals[date] ? clock(focus.data.goals[date] * 60000).slice(0, 5) : ''
-    const input = h('input', {type: 'text', value: show(), placeholder: 'HH:MM', 'aria-label': 'Academic goal, in hours or HH:MM'})
+    const input = h('input', {type: 'text', value: show(), placeholder: 'HH:MM', 'aria-label': 'Focus goal, in hours or HH:MM'})
     input.onkeydown = e => { if (e.key === 'Enter') input.blur() }
     input.onchange = () => {
       const v = input.value.trim(), m = v.match(/^(\d{1,2}):([0-5]\d)$/)
@@ -658,18 +684,18 @@ function createApp(root, host) {
       } else toast('Enter up to 24 hours, such as 2 or 02:30.')
       input.value = show()
     }
-    const text = h('span'), bar = h('i')
+    const text = h('span'), bar = h('div', {class: 'hm-meter'})
     live.push(now => {
       const info = summary(date, now)
-      text.textContent = info.goal ? `${short(info.Academic)} of ${short(info.goal)}, ${info.percent}%` : 'Not set'
-      bar.style.width = Math.min(100, info.percent) + '%'
+      text.textContent = info.goal ? `${short(info.total)} of ${short(info.goal)}, ${info.percent}%` : 'Not set'
+      bar.replaceChildren(...info.goal ? shares(info.sum, Math.max(info.goal, info.total)).filter(Boolean) : [])
     })
-    return h('div', {class: 'hm-goal'}, h('div', {class: 'hm-line'}, h('label', null, 'Academic goal', input), h('span', {class: 'hm-gap'}), text), h('div', {class: 'hm-meter'}, bar))
+    return h('div', {class: 'hm-goal'}, h('div', {class: 'hm-line'}, h('label', null, 'Focus goal', input), h('span', {class: 'hm-gap'}), text), bar)
   }
 
   function manual() {
     const now = Date.now(), pre = state.adding
-    const kind = {value: state.kind}
+    const kind = {value: chosen()}
     const field = (label, type, value, more) => {
       const input = h('input', {type, value, required: true, ...more})
       return [h('label', null, label, input), input]
@@ -704,7 +730,7 @@ function createApp(root, host) {
 
   function sessionCard(s) {
     const id = s.start, draft = state.edits.get(id), current = s.end == null
-    const card = h('li', {class: 'hm-session ' + kindOf(s), 'data-session': id})
+    const card = h('li', {class: 'hm-session', 'data-session': id})
     if (draft) {
       card.classList.add('editing')
       const area = h('textarea', {rows: '3', value: draft.note, 'aria-label': 'Session note'})
@@ -726,7 +752,7 @@ function createApp(root, host) {
       const m = metrics(s, now)
       meta.textContent = `${time(s.start)} – ${current ? 'now' : (dayOf(s.end) !== dayOf(s.start) ? '+1 ' : '') + time(s.end)}, ${short(m.focus)} focus` + (m.rest >= 60000 ? `, ${short(m.rest)} break` : '') + (s.manual ? ', added by hand' : '')
     })
-    card.append(h('i', {class: 'hm-dot ' + kindOf(s), title: kindOf(s)}), h('div', {class: 'hm-copy'}, h('span', null, nameOf(s)), meta),
+    card.append(h('i', {class: 'hm-dot', style: tint(kindOf(s)), title: kindName(kindOf(s))}), h('div', {class: 'hm-copy'}, h('span', null, nameOf(s)), meta),
       h('div', {class: 'hm-acts'},
         iconButton('pencil', 'Edit session', () => { state.edits.set(id, {note: s.note || '', kind: kindOf(s)}); render(); root.querySelector(`[data-session="${id}"] textarea`)?.focus() }),
         !current && iconButton('trash-2', 'Move to trash', () => trash(s))))
@@ -739,7 +765,7 @@ function createApp(root, host) {
     if (state.trash) {
       pane.append(h('div', {class: 'hm-line'}, h('h3', null, 'Trash'), h('span', {class: 'hm-gap'}), button('Back to sessions', () => { state.trash = false; render() })),
         gone.length ? h('p', {class: 'hm-empty'}, 'Restore a session, or delete it forever.') : h('p', {class: 'hm-empty'}, 'Trash is empty. Sessions you delete wait here until you remove them for good.'),
-        h('ul', null, gone.map(s => h('li', {class: 'hm-session'}, h('i', {class: 'hm-dot ' + kindOf(s)}),
+        h('ul', null, gone.map(s => h('li', {class: 'hm-session'}, dot(kindOf(s)),
           h('div', {class: 'hm-copy'}, h('span', null, nameOf(s)), h('small', null, `${pretty(dayOf(s.start), {month: 'short', day: 'numeric', year: 'numeric'})}, ${time(s.start)} – ${time(s.end)}`)),
           button('Restore', () => restore(s)),
           button('Delete forever', e => {
@@ -767,7 +793,7 @@ function createApp(root, host) {
     return Array.from({length: n}, (_, i) => {
       const date = shift(end, i - n + 1), info = summary(date, now)
       return {date, label: n === 7 ? pretty(date, {weekday: 'short'}) + ' ' + +date.slice(8) : +date.slice(5, 7) + '/' + +date.slice(8),
-        title: pretty(date, {weekday: 'short', month: 'short', day: 'numeric'}), Academic: info.Academic, Project: info.Project, total: info.total, goal: info.goal}
+        title: pretty(date, {weekday: 'short', month: 'short', day: 'numeric'}), ...info.sum, total: info.total, goal: info.goal}
     })
   }
   function smooth(pts) {
@@ -786,7 +812,7 @@ function createApp(root, host) {
     const w = box.clientWidth, ht = box.clientHeight
     if (!w || !ht) return
     box.replaceChildren()
-    const el = svg(box, 'svg', {width: w, height: ht, role: 'img', 'aria-label': 'Focus time. ' + pts.map(p => p.title + ': ' + kinds.map(k => k + ' ' + short(p[k])).join(', ')).join('. ')})
+    const el = svg(box, 'svg', {width: w, height: ht, role: 'img', 'aria-label': 'Focus time. ' + pts.map(p => p.title + ': ' + kinds.map(k => kindName(k) + ' ' + short(p[k])).join(', ')).join('. ')})
     const unit = 3600000
     const lines = state.chart === 'lines'
     const peak = Math.max(...pts.map(p => (lines ? Math.max(...kinds.map(k => p[k])) : kinds.reduce((t, k) => t + p[k], 0)) / unit))
@@ -802,7 +828,7 @@ function createApp(root, host) {
     pts.forEach((p, i) => { if ((pts.length - 1 - i) % every === 0) svg(el, 'text', w - x(i) < 22 ? {x: w, y: ht - 8, 'text-anchor': 'end'} : {x: x(i), y: ht - 8, 'text-anchor': 'middle'}, p.label) })
     if (lines) {
       for (const k of kinds) {
-        svg(el, 'path', {d: smooth(pts.map((p, i) => [x(i), y(p[k] / unit)])), fill: 'none', stroke: ink(k), 'stroke-width': 2, 'stroke-linecap': 'round', ...(k === 'Project' && {'stroke-dasharray': '6 5'})})
+        svg(el, 'path', {d: smooth(pts.map((p, i) => [x(i), y(p[k] / unit)])), fill: 'none', stroke: ink(k), 'stroke-width': 2, 'stroke-linecap': 'round', ...(dashes(k) && {'stroke-dasharray': dashes(k)})})
         if (pts.length < 12) pts.forEach((p, i) => svg(el, 'circle', {cx: x(i), cy: y(p[k] / unit), r: 4, fill: ink(k), class: 'ring'}))
       }
     } else {
@@ -821,7 +847,7 @@ function createApp(root, host) {
     if (mean && !lines) svg(el, 'line', {x1: L, x2: w, y1: y(mean / unit), y2: y(mean / unit), class: 'mean'})
     pts.forEach((p, i) => {
       const hit = svg(el, 'rect', {x: x(i) - cell / 2, y: T, width: cell, height: B - T, class: 'hit'})
-      hover(hit, () => [p.title, ...kinds.map(k => k + ' ' + short(p[k]))])
+      hover(hit, () => [p.title, ...kinds.map(k => kindName(k) + ' ' + short(p[k]))])
       hit.style.cursor = 'pointer'
       hit.addEventListener('click', () => pick(p))
     })
@@ -865,7 +891,7 @@ function createApp(root, host) {
     return h('section', {class: 'rank'}, h('h2', null, 'Top sessions'), h('p', null, 'Longest focus first, with breaks counted against it.'),
       best.length ? h('ol', {class: 'hm-rank'}, best.map(({s, m}, i) => h('li', null, h('button', {type: 'button', onclick: () => openDay(dayOf(s.start))},
         h('b', null, String(i + 1)),
-        h('span', {class: 'hm-copy'}, h('span', null, nameOf(s)), h('small', null, h('i', {class: 'hm-dot ' + kindOf(s)}), pretty(dayOf(s.start), {weekday: 'short', month: 'short', day: 'numeric'}) + (m.rest >= 60000 ? `, ${short(m.rest)} break` : ', no break'))),
+        h('span', {class: 'hm-copy'}, h('span', null, nameOf(s)), h('small', null, dot(kindOf(s)), pretty(dayOf(s.start), {weekday: 'short', month: 'short', day: 'numeric'}) + (m.rest >= 60000 ? `, ${short(m.rest)} break` : ', no break'))),
         h('strong', null, short(m.focus))))))
         : h('p', {class: 'hm-empty'}, 'No finished sessions in this period.'))
   }
@@ -897,23 +923,28 @@ function createApp(root, host) {
     const out = []
     for (let end = pts.length; end > 0; end -= 7) {
       const part = pts.slice(Math.max(0, end - 7), end), first = part[0], last = part.at(-1), sum = k => part.reduce((t, p) => t + p[k], 0)
-      out.unshift({...last, label: +last.date.slice(5, 7) + '/' + +last.date.slice(8), title: `${first.title.slice(5)} to ${last.title.slice(5)}`, Academic: sum('Academic'), Project: sum('Project'), week: true})
+      out.unshift({...last, label: +last.date.slice(5, 7) + '/' + +last.date.slice(8), title: `${first.title.slice(5)} to ${last.title.slice(5)}`, ...Object.fromEntries(allKinds().map(k => [k.id, sum(k.id)])), week: true})
     }
     return out
   }
   function dashboard() {
-    const now = Date.now(), today = dayOf(), n = state.range, end = state.end || today, kinds = state.only ? [state.only] : KINDS
+    const now = Date.now(), today = dayOf(), n = state.range, end = state.end || today
     const pts = trendPoints(n, end, now), before = trendPoints(n, shift(end, -n), now), bars = n === 90 ? weeksOf(pts) : pts, unit = n === 90 ? 'week' : 'day'
-    const sum = (list, k) => list.reduce((t, p) => t + p[k], 0), size = p => kinds.reduce((t, k) => t + p[k], 0), all = list => list.reduce((t, p) => t + size(p), 0)
+    const sum = (list, k) => list.reduce((t, p) => t + p[k], 0)
+    // Deleted types show only in periods that have their sessions.
+    const known = allKinds().filter(k => !k.gone || sum(pts, k.id)).map(k => k.id)
+    if (!known.includes(state.only)) state.only = null
+    const kinds = state.only ? [state.only] : known, drawn = kinds.filter(k => sum(pts, k))
+    const size = p => kinds.reduce((t, k) => t + p[k], 0), all = list => list.reduce((t, p) => t + size(p), 0)
     const total = all(pts), both = sum(pts, 'total'), change = total - all(before)
-    const goals = pts.filter(p => p.goal), met = goals.filter(p => p.Academic >= p.goal).length
+    const goals = pts.filter(p => p.goal), met = goals.filter(p => p.total >= p.goal).length
     const [streak, longest] = streaks(today), count = (v, word) => v + ' ' + word + (v === 1 ? '' : 's')
     const figure = (name, value, note) => h('div', null, h('dt', null, name), h('dd', null, value), h('dd', {class: 'note'}, note))
 
     const mean = total / (n === 90 ? n / 7 : n)
     // A week opens up into its days; a day opens in the Day view.
     const pick = p => { if (!p.week) return openDay(p.date); state.range = 7; state.end = p.date === today ? null : p.date; render() }
-    const box = h('div', {class: 'hm-chart'}), ro = new win.ResizeObserver(() => drawTrend(box, bars, kinds, mean, pick))
+    const box = h('div', {class: 'hm-chart'}), ro = new win.ResizeObserver(() => drawTrend(box, bars, drawn.length ? drawn : kinds, mean, pick))
     ro.observe(box)
     renderCleanup.push(() => ro.disconnect())
     // Keep the figures current while a session runs.
@@ -924,22 +955,22 @@ function createApp(root, host) {
       h('div', {class: 'hm-date'}, h('h1', null, 'Dashboard', h('span', null, `${label(pts[0].date)} to ${label(end)}`)),
         h('div', {class: 'hm-tools'},
           state.end && button('Today', () => { state.end = null; render() }),
-          segmented('Show', [[null, 'All'], ...KINDS.map(k => [k, k])], state.only, k => { state.only = k; render() }),
+          segmented('Show', [[null, 'All'], ...known.map(k => [k, kindName(k)])], state.only, k => { state.only = k; render() }),
           h('div', {class: 'hm-nav'},
             iconButton('chevron-left', `Previous ${n} days`, () => movePeriod(-1)),
             segmented('Period', [[7, '7 days'], [30, '30 days'], [90, '90 days']], n, v => { state.range = v; render() }),
             iconButton('chevron-right', `Next ${n} days`, () => movePeriod(1), {disabled: !state.end})))),
       h('div', {class: 'hm-sum'},
         h('div', {class: 'hm-total'},
-          h('p', null, state.only ? state.only + ' focus' : 'Total focus'),
+          h('p', null, state.only ? kindName(state.only) + ' focus' : 'Total focus'),
           h('strong', null, short(total)),
           h('p', null, change ? `${short(Math.abs(change))} ${change > 0 ? 'more' : 'less'} than the ${n} days before` : `Same as the ${n} days before`),
-          h('div', {class: 'hm-split', 'aria-hidden': 'true'}, KINDS.filter(k => sum(pts, k)).map(k => h('i', {class: k + (kinds.includes(k) ? '' : ' off'), style: `flex-grow:${sum(pts, k) / both}`}))),
-          h('ul', null, KINDS.map(k => h('li', {class: kinds.includes(k) ? '' : 'off'}, h('i', {class: 'hm-dot ' + k}), k + ' ', h('b', null, short(sum(pts, k))), both > 0 && ` ${Math.round(sum(pts, k) / both * 100)}%`)))),
+          h('div', {class: 'hm-split', 'aria-hidden': 'true'}, known.filter(k => sum(pts, k)).map(k => h('i', {class: kinds.includes(k) ? '' : 'off', style: `${tint(k)};flex-grow:${sum(pts, k) / both}`}))),
+          h('ul', null, known.map(k => h('li', {class: kinds.includes(k) ? '' : 'off'}, dot(k), kindName(k) + ' ', h('b', null, short(sum(pts, k))), both > 0 && ` ${Math.round(sum(pts, k) / both * 100)}%`)))),
         h('dl', null,
           figure('Daily average', short(total / n), `Focus on ${pts.filter(size).length} of ${n} days`),
           figure('Streak', count(streak, 'day'), `Longest ${count(longest, 'day')}`),
-          figure('Goal met', goals.length ? `${met} of ${goals.length}` : 'Not set', goals.length ? 'Academic, by day' : 'Set one in the Day view'))),
+          figure('Goal met', goals.length ? `${met} of ${goals.length}` : 'Not set', goals.length ? 'By day' : 'Set one in the Day view'))),
       h('div', {class: 'hm-graphs'},
         h('section', {class: 'trend'},
           h('div', {class: 'hm-line'}, h('h2', null, 'Focus by ' + unit), h('span', {class: 'hm-gap'}),
@@ -957,15 +988,179 @@ function createApp(root, host) {
       const info = summary(d), text = journal.open && journal.entries[d]
       return h('article', null,
         h('header', null, h('h2', null, d.slice(0, 4)), h('span', null, pretty(d, {weekday: 'long'}))),
-        info.total > 0 && h('p', {class: 'hm-yfocus'}, KINDS.filter(k => info[k]).map(k => h('span', null, h('i', {class: 'hm-dot ' + k}), k + ' ' + short(info[k])))),
+        info.total > 0 && h('p', {class: 'hm-yfocus'}, allKinds().filter(k => info.sum[k.id]).map(k => h('span', null, dot(k.id), k.name + ' ' + short(info.sum[k.id])))),
         text && h('p', {class: 'hm-text'}, text), planLists(d, true),
         button('Open this day', () => openDay(d)))
     }))
   }
 
+  // ---------- focus types ----------
+  function saveKinds(next) {
+    const old = focus.data.kinds
+    focus.data.kinds = next
+    if (saveFocus()) return true
+    focus.data.kinds = old
+  }
+  function openColors(anchor, value, pick) {
+    if (popover?.anchor === anchor) return closePopover(true)
+    const choose = color => { closePopover(true); pick(color) }
+    const own = value.startsWith('#')
+    const presets = h('div', {class: 'hm-presets'}, COLORS.map(([id, name]) => h('button', {type: 'button', 'aria-label': name, title: name, 'aria-pressed': String(id === value), style: '--kind:' + paint(id), onclick: () => choose(id)}, id === value && icon('check'))))
+    const more = h('button', {type: 'button', class: 'hm-more', 'aria-expanded': 'false'}, h('i', own && {style: 'background:' + value}), 'Custom color')
+    const el = h('div', {class: 'hm-colors', role: 'dialog', 'aria-label': 'Choose a color'}, presets, more)
+    const expand = () => {
+      // Start from the color in use, whatever form the theme gives it in.
+      const now = own ? value : '#' + (win.getComputedStyle(presets.querySelector('[aria-pressed=true]') || presets.firstChild).backgroundColor.match(/\d+/g) || [47, 98, 224]).slice(0, 3).map(n => (+n).toString(16).padStart(2, '0')).join('')
+      const mixer = colorMixer(now, color => { more.firstChild.style.background = color }, choose)
+      more.setAttribute('aria-expanded', 'true')
+      more.disabled = true
+      el.append(mixer)
+      placePopover(anchor, el, true)
+      el.scrollIntoView({block: 'nearest'})
+      mixer.firstChild.focus({preventScroll: true})
+    }
+    more.onclick = expand
+    openPopover(anchor, el, true)
+    if (own) expand()
+    else (presets.querySelector('[aria-pressed=true]') || more).focus({preventScroll: true})
+  }
+  // Hue, saturation and brightness, each 0 to 1 except hue in degrees.
+  function toHex(hue, sat, val) {
+    const f = n => { const k = (n + hue / 60) % 6; return Math.round(255 * (val - val * sat * Math.max(0, Math.min(k, 4 - k, 1)))) }
+    return '#' + [5, 3, 1].map(n => f(n).toString(16).padStart(2, '0')).join('')
+  }
+  function fromHex(hex) {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255), top = Math.max(r, g, b), d = top - Math.min(r, g, b)
+    const hue = !d ? 0 : top === r ? (g - b) / d + 6 : top === g ? (b - r) / d + 2 : (r - g) / d + 4
+    return [hue % 6 * 60, top ? d / top : 0, top]
+  }
+  // The app's own picker: a field for saturation and brightness, a hue bar and the hex code.
+  function colorMixer(start, preview, choose) {
+    let [hue, sat, val] = fromHex(start), hex = start.toLowerCase()
+    const knob = h('i'), field = h('div', {class: 'hm-field-color', tabindex: '0', role: 'slider', 'aria-label': 'Saturation and brightness, use the arrow keys'}, knob)
+    const bar = h('input', {type: 'range', min: '0', max: '359', step: '1', class: 'hm-hue', 'aria-label': 'Hue'})
+    const code = h('input', {type: 'text', maxlength: '7', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Hex color'})
+    const show = typing => {
+      field.style.setProperty('--hue', toHex(hue, 1, 1))
+      bar.style.setProperty('--hue', toHex(hue, 1, 1))
+      knob.setAttribute('style', `left:${sat * 100}%;top:${(1 - val) * 100}%;background:${hex}`)
+      field.setAttribute('aria-valuenow', String(Math.round(sat * 100)))
+      field.setAttribute('aria-valuetext', `Saturation ${Math.round(sat * 100)}%, brightness ${Math.round(val * 100)}%`)
+      bar.value = Math.round(hue) % 360
+      if (!typing) code.value = hex
+      preview(hex)
+    }
+    const mix = () => { hex = toHex(hue, sat, val); show() }
+    const limit = n => Math.max(0, Math.min(1, n))
+    const drag = e => {
+      const box = field.getBoundingClientRect()
+      sat = limit((e.clientX - box.left) / box.width)
+      val = limit(1 - (e.clientY - box.top) / box.height)
+      mix()
+    }
+    field.onpointerdown = e => { field.setPointerCapture(e.pointerId); drag(e) }
+    field.onpointermove = e => { if (field.hasPointerCapture(e.pointerId)) drag(e) }
+    field.onkeydown = e => {
+      const move = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]}[e.key]
+      if (!move) return
+      e.preventDefault()
+      // The arrows also change the day elsewhere in the app.
+      e.stopPropagation()
+      const step = e.shiftKey ? .1 : .02
+      sat = limit(sat + move[0] * step)
+      val = limit(val + move[1] * step)
+      mix()
+    }
+    bar.oninput = () => { hue = +bar.value; mix() }
+    const read = () => { const m = code.value.trim().match(/^#?([0-9a-f]{6})$/i); return m && '#' + m[1].toLowerCase() }
+    code.oninput = () => {
+      const typed = read()
+      if (!typed) return
+      hex = typed
+      ;[hue, sat, val] = fromHex(hex)
+      show(true)
+    }
+    code.onblur = () => { code.value = hex }
+    show()
+    return h('form', {class: 'hm-mixer', onsubmit: e => { e.preventDefault(); if (doc.activeElement !== code || read()) choose(hex) }},
+      field, bar, h('div', {class: 'hm-line'}, code, h('button', {type: 'submit', class: 'hm-b primary'}, 'Use')))
+  }
+  const swatch = (label, color, pick) => h('button', {type: 'button', class: 'hm-swatch', 'aria-label': label, title: label, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', style: '--kind:' + paint(color), onclick: e => openColors(e.currentTarget, color, pick)})
+  const nextColor = list => COLORS.map(c => c[0]).find(c => !list.some(k => !k.gone && k.color === c)) || 'accent'
+  // Returns the list with the type added, or a message.
+  function withKind(list, text, color) {
+    const name = text.trim(), same = list.find(k => k.name.toLowerCase() === name.toLowerCase())
+    if (!name) return 'Enter a name.'
+    if (same && !same.gone) return `You already have ${same.name}.`
+    if (list.filter(k => !k.gone).length >= MAX_KINDS) return `You can have up to ${MAX_KINDS} types.`
+    // Adding a deleted type again brings it back with its sessions.
+    if (same) return list.map(k => k === same ? {id: k.id, name, color: color || k.color} : k)
+    let n = Date.now()
+    while (list.some(k => k.id === 'type-' + n.toString(36))) n++
+    return [...list, {id: 'type-' + n.toString(36), name, color: color || nextColor(list)}]
+  }
+  // Used for the first start and in Settings. `save` takes the whole new list.
+  function kindEditor(list, save, ideas = []) {
+    const shown = list.filter(k => !k.gone)
+    const apply = next => { state.typeError = ''; save(next); render() }
+    const change = (kind, props) => apply(list.map(k => k === kind ? {...k, ...props} : k))
+    const fail = text => { state.typeError = text; render() }
+    const add = (text, color) => {
+      const next = withKind(list, text, color)
+      if (typeof next === 'string') return fail(next)
+      Object.assign(state, {typeText: '', typeColor: null})
+      apply(next)
+    }
+    const rename = (kind, input) => {
+      const name = input.value.trim()
+      if (name === kind.name) { input.value = name; return }
+      if (!name) return fail('A type needs a name.')
+      if (list.some(k => k !== kind && k.name.toLowerCase() === name.toLowerCase())) return fail(`${name} is already used by another type.`)
+      change(kind, {name})
+    }
+    const remove = kind => apply(focus.data.sessions.some(s => kindOf(s) === kind.id) ? list.map(k => k === kind ? {...k, gone: true} : k) : list.filter(k => k !== kind))
+    const row = kind => {
+      const input = h('input', {type: 'text', maxlength: '30', value: kind.name, 'aria-label': 'Name of ' + kind.name})
+      input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) input.blur() }
+      input.onchange = () => rename(kind, input)
+      const last = save === saveKinds && shown.length === 1
+      return h('li', null, swatch('Color of ' + kind.name, kind.color, color => change(kind, {color})), input,
+        iconButton('trash-2', last ? 'Keep at least one type' : 'Delete ' + kind.name, () => remove(kind), {disabled: last}))
+    }
+    const color = state.typeColor || nextColor(list)
+    const text = h('input', {type: 'text', maxlength: '30', value: state.typeText, placeholder: 'New type', 'aria-label': 'New type'})
+    text.oninput = () => { state.typeText = text.value }
+    const left = ideas.filter(n => !shown.some(k => k.name.toLowerCase() === n.toLowerCase()))
+    return h('div', {class: 'hm-kinds'},
+      shown.length > 0 && h('ul', null, shown.map(row)),
+      shown.length < MAX_KINDS && h('form', {onsubmit: e => { e.preventDefault(); add(text.value, state.typeColor) }},
+        swatch('Color of the new type', color, c => { state.typeColor = c; render() }), text, h('button', {type: 'submit', class: 'hm-b'}, 'Add')),
+      h('p', {class: 'hm-error', role: 'alert'}, state.typeError),
+      left.length > 0 && shown.length < MAX_KINDS && h('div', {class: 'hm-line hm-ideas'}, h('span', null, 'Ideas'), left.map(n => button(n, () => add(n), '', {'aria-label': 'Add ' + n}))))
+  }
+  // The first start, before there is any type or session.
+  function setup() {
+    const finish = () => {
+      // A name typed but not added counts too.
+      const list = state.typeText.trim() ? withKind(state.setup, state.typeText, state.typeColor) : state.setup
+      if (typeof list === 'string' || !list.length) { state.typeError = typeof list === 'string' ? list : 'Add at least one type.'; return render() }
+      if (!saveKinds(list)) return
+      Object.assign(state, {setup: [], typeText: '', typeColor: null, typeError: ''})
+      render()
+      page.scrollTop = 0
+    }
+    return h('div', {class: 'hm-setup'}, h('h1', null, 'What do you focus on?'),
+      h('p', null, 'Add the kinds of work you want to time and give each a color. You can change them later in Settings.'),
+      kindEditor(state.setup, next => { state.setup = next; return true }, ['Study', 'Work', 'Reading', 'Writing', 'Side project', 'Exercise']),
+      button('Start using HARU', finish, 'primary'))
+  }
+
   // ---------- settings ----------
   function settings() {
     return h('div', {class: 'hm-settings'}, h('div', {class: 'hm-date'}, h('h1', null, 'Settings')),
+      h('section', null, h('h2', null, 'Focus types'),
+        h('p', null, 'What you spend focus time on. Deleting a type keeps the sessions you recorded with it.'),
+        kindEditor(allKinds(), saveKinds)),
       h('section', null, h('h2', null, 'iCloud Calendar'),
         h('p', null, 'Shows your events on the timeline of each day. It only reads: nothing in your calendar is ever changed.'),
         calendar.status === 'off' ? cloudForm() : cloudStatus()))
@@ -1102,7 +1297,7 @@ function createApp(root, host) {
       const t = i * tick
       svg(el, 'text', {x: x(t), y: ht - 9, 'text-anchor': 'middle'}, t >= 60 && t % 60 === 0 ? t / 60 + 'h' : t + 'm')
     }
-    const c = ink(s ? kindOf(s) : state.kind)
+    const c = ink(s ? kindOf(s) : chosen())
     svg(el, 'line', {x1: x(elapsed), x2: x(elapsed), y1: 12, y2: ht - 32, stroke: c, 'stroke-opacity': .45, 'stroke-dasharray': '3 5'})
     svg(el, 'path', {d: livePath(ref, x, y), class: 'ref'})
     if (mine.length) {
@@ -1113,7 +1308,7 @@ function createApp(root, host) {
     }
   }
   function sessionMode() {
-    const s = active(), kind = s ? kindOf(s) : state.kind
+    const s = active(), kind = s ? kindOf(s) : chosen()
     const box = h('div', {class: 'hm-live'}), t = h('div', {class: 'hm-clock'}, '00:00:00'), rest = h('div', {class: 'hm-rest'}, '00:00:00')
     live.push(now => {
       if (s) {
@@ -1133,15 +1328,15 @@ function createApp(root, host) {
     return h('div', {class: 'hm-immersive'},
       h('header', null,
         h('div', {class: 'hm-task'}, h('h1', null, s ? nameOf(s) : 'Ready to focus'),
-          h('p', null, s ? [h('i', {class: 'hm-dot ' + kind + (paused(s) ? ' rest' : '')}), paused(s) ? kind + ', on break' : kind] : 'Choose a type and start.')),
-        h('div', {class: 'hm-line'}, h('span', {class: 'hm-key ' + kind}, 'You'),
+          h('p', null, s ? [dot(kind, paused(s) ? 'rest' : ''), kindName(kind) + (paused(s) ? ', on break' : '')] : 'Choose a type and start.')),
+        h('div', {class: 'hm-line'}, h('span', {class: 'hm-key', style: tint(kind)}, 'You'),
           h('button', {type: 'button', class: 'hm-b hm-key ref', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', title: 'Change Pomodoro lengths', onclick: e => openRatio(e.currentTarget, () => { label(); drawLive(box, s, Date.now()) })}, lengths, icon('chevron-down')),
           iconButton('minimize-2', 'Leave session mode', leave))),
       box,
       h('div', {class: 'hm-deck'},
         h('div', null, h('small', null, 'Focus'), t),
         s ? h('div', {class: 'hm-line'}, button(paused(s) ? 'Resume' : 'Pause', togglePause), button('Stop', stop, 'primary'))
-          : h('div', {class: 'hm-line'}, kindPicker(state.kind, k => { state.kind = k; render() }), button('Start', start, 'primary')),
+          : h('div', {class: 'hm-line'}, kindPicker(chosen(), k => { state.kind = k; render() }), button('Start', start, 'primary')),
         h('div', null, h('small', null, 'Break'), rest)))
   }
 
@@ -1156,8 +1351,11 @@ function createApp(root, host) {
     tip.hidden = true
     closePopover()
     win.cancelAnimationFrame(frame)
-    root.classList.toggle('hm-full', state.immersive)
-    if (state.immersive) page.replaceChildren(sessionMode(), toastBox)
+    const fresh = isNew()
+    root.classList.toggle('hm-full', state.immersive && !fresh)
+    root.classList.toggle('hm-new', fresh)
+    if (fresh) page.replaceChildren(h('main', null, setup()), tip, toastBox)
+    else if (state.immersive) page.replaceChildren(sessionMode(), toastBox)
     else {
       const body = state.view === 'dashboard' ? [dashboard()]
         : state.view === 'settings' ? [settings()]
@@ -1193,6 +1391,7 @@ function createApp(root, host) {
   }, true)
   on(root, 'keydown', e => {
     if (e.key === 'Escape' && popover) return closePopover(true)
+    if (isNew()) return
     if (e.key === 'Escape' && state.immersive) { state.immersive = false; return render() }
     if (e.target.closest('input,textarea,select') || e.metaKey || e.ctrlKey || e.altKey || state.immersive || state.view === 'settings') return
     if (state.view === 'dashboard') {
@@ -1222,7 +1421,7 @@ function createApp(root, host) {
       renderCleanup.forEach(f => f())
       cleanup.forEach(f => f())
       root.replaceChildren()
-      root.classList.remove('hm', 'hm-full')
+      root.classList.remove('hm', 'hm-full', 'hm-new')
     }
   }
 }

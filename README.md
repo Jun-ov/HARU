@@ -7,7 +7,7 @@ HARU opens in its own tab in Obsidian and works on desktop only.
 ## What it does
 
 - **Day:** your journal entry, goals, to-dos, focus timer and sessions for one day, on a 24-hour timeline.
-- **Focus sessions:** time Academic or Project work, take breaks, and add or correct sessions afterwards. Session mode shows a full-screen timer with a graph and Pomodoro lengths you can change.
+- **Focus sessions:** time your work by type, take breaks, and add or correct sessions afterwards. You choose the types and their colors at the first start and in HARU's own Settings. A daily focus goal counts all of them. Session mode shows a full-screen timer with a graph and Pomodoro lengths you can change.
 - **Dashboard:** the last 7, 30 or 90 days: daily totals, streak, the hours you focus in, your top five sessions, and open goals and to-dos.
 - **Look back:** what you wrote and did on the same day in other years.
 - **iCloud Calendar (optional):** your events on the timeline of each day, read only.
@@ -15,8 +15,9 @@ HARU opens in its own tab in Obsidian and works on desktop only.
 ## Start
 
 1. Select the sun icon in the ribbon, or run **HARU: Open today** from the command palette.
-2. Choose a PIN of 6 to 32 digits for your journal.
-3. Write, add a goal or to-do, or start a session. The timer, goals and to-dos work without the PIN.
+2. Add the kinds of work you want to time, such as Study or Reading, and give each a color.
+3. Choose a PIN of 6 to 32 digits for your journal.
+4. Write, add a goal or to-do, or start a session. The timer, goals and to-dos work without the PIN.
 
 Commands: **Open today**, **Open session mode**, **Start or stop focus**, **Lock journal**. To change the PIN, go to **Settings → HARU**.
 
@@ -31,7 +32,7 @@ HARU keeps its records in a folder named `HARU` in your vault, so they stay when
 | --- | --- | --- |
 | `HARU/diary.json` | Journal entries | Yes, with your PIN |
 | `HARU/plans.json` | Goals and to-dos | **No** |
-| `HARU/sessions.json` | Focus sessions, their names, and daily goals | **No** |
+| `HARU/sessions.json` | Focus sessions, their names and types, and daily goals | **No** |
 
 Anyone who can open your vault folder can read your goals, to-dos and sessions. Keep anything private in the journal.
 
