@@ -37,6 +37,8 @@ Anyone who can open your vault folder can read your goals, to-dos and sessions. 
 
 The journal is encrypted with AES-256-GCM, using a key made from your PIN with scrypt. It locks when you leave the tab or the window, and after 5 minutes without activity. A short PIN can be guessed by someone who has a copy of the file, so use a longer one for sensitive entries.
 
+HARU reads and writes these three files directly with Node.js, so that a failed save leaves the last good copy in place. It opens no other files.
+
 The plugin's own `data.json` holds your iCloud account name and the calendars you hid, if you connect iCloud.
 
 ## Network use
@@ -55,8 +57,8 @@ If you connect it, HARU contacts Apple's iCloud calendar servers (`caldav.icloud
 `main.js` is made from the files in `src`. There is nothing to install.
 
 ```
-node build.js
-node test/storage.js
+npm run build
+npm test
 ```
 
 To install it by hand, copy `main.js`, `manifest.json` and `styles.css` to `.obsidian/plugins/haru` in your vault.

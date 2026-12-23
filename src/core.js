@@ -706,6 +706,7 @@ function createApp(root, host) {
     const id = s.start, draft = state.edits.get(id), current = s.end == null
     const card = h('li', {class: 'hm-session ' + kindOf(s), 'data-session': id})
     if (draft) {
+      card.classList.add('editing')
       const area = h('textarea', {rows: '3', value: draft.note, 'aria-label': 'Session note'})
       area.oninput = () => { draft.note = area.value }
       card.append(kindPicker(draft.kind, k => { draft.kind = k; render() }), area,

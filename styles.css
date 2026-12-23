@@ -19,7 +19,7 @@
 .hm ul { list-style: none; }
 .hm h3 { font-size: 15px; font-weight: 650; line-height: 1.4; }
 .hm small { font-size: 13px; color: var(--hm-dim); }
-.hm [hidden] { display: none !important; }
+.hm .hm-tip[hidden] { display: none; }
 
 /* Controls */
 .hm button { font: inherit; color: inherit; background: none; border: 0; box-shadow: none; height: auto; margin: 0; cursor: pointer; text-align: inherit; white-space: normal; }
@@ -91,7 +91,7 @@
 .hm-days > span { font-size: 13px; color: var(--hm-dim); text-align: center; }
 .hm .hm-days button, .hm .hm-months button { position: relative; padding: 0; border-radius: 8px; text-align: center; }
 .hm .hm-days button:hover, .hm .hm-months button:hover { background: var(--hm-soft); }
-.hm .hm-days button.today { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
+.hm .hm-days button.today { font-weight: 700; text-decoration: underline; }
 .hm .hm-days button[aria-pressed=true], .hm .hm-months button[aria-pressed=true] { background: var(--hm-ink); color: var(--hm-bg); font-weight: 650; }
 .hm .hm-calendar button:disabled { opacity: .32; background: none; cursor: default; }
 .hm-days .dot { position: absolute; top: 5px; right: 5px; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
@@ -105,7 +105,7 @@
 .hm-wd { font-size: 13px; opacity: .72; }
 .hm-wn { font-weight: 650; }
 .hm-wn i { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: currentColor; margin-left: 5px; vertical-align: middle; }
-.hm-week .today .hm-wn { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
+.hm-week .today .hm-wn { text-decoration: underline; }
 .hm-wb { grid-column: 1 / -1; display: flex; gap: 2px; height: 5px; margin-top: 6px; border-radius: 3px; background: color-mix(in srgb, currentColor 13%, transparent); overflow: hidden; }
 .hm-wb i { background: var(--hm-academic); }
 .hm-wb i.Project { background: var(--hm-project); }
@@ -152,8 +152,8 @@
 
 .hm-session, .hm-plan { display: flex; align-items: flex-start; gap: 4px; padding: 9px 0; border-top: 1px solid var(--hm-line); }
 .hm-session > .hm-dot { margin-top: 7px; }
-.hm-session:has(textarea) { display: grid; gap: 8px; justify-items: start; }
-.hm-session:has(textarea) > .hm-line { width: 100%; }
+.hm-session.editing { display: grid; gap: 8px; justify-items: start; }
+.hm-session.editing > .hm-line { width: 100%; }
 .hm-session.flash { background: var(--hm-soft); }
 .hm-copy { flex: 1; overflow-wrap: anywhere; }
 .hm-copy small { display: block; }

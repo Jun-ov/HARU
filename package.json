@@ -1,0 +1,11 @@
+{
+  "name": "haru",
+  "version": "2.3.1",
+  "private": true,
+  "description": "One day in one place: a PIN-locked journal, goals and to-dos, and focus sessions.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.js",
+    "test": "node test/storage.js"
+  }
+}
