@@ -1,0 +1,13 @@
+# Personal records and settings. Never commit these.
+HARU/
+diary.json*
+sessions.json*
+plans.json*
+data.json
+.obsidian/
+
+# Built file. It goes in the GitHub release.
+main.js
+
+.DS_Store
+node_modules/

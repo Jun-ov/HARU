@@ -1,0 +1,66 @@
+# HARU
+
+One day in one place: a PIN-locked journal, goals and to-dos, and focus sessions. *Haru* (하루) is Korean for "a day".
+
+HARU opens in its own tab in Obsidian and works on desktop only.
+
+## What it does
+
+- **Day:** your journal entry, goals, to-dos, focus timer and sessions for one day, on a 24-hour timeline.
+- **Focus sessions:** time Academic or Project work, take breaks, and add or correct sessions afterwards. Session mode shows a full-screen timer with a graph and Pomodoro lengths you can change.
+- **Dashboard:** the last 7, 30 or 90 days: daily totals, streak, the hours you focus in, your top five sessions, and open goals and to-dos.
+- **Look back:** what you wrote and did on the same day in other years.
+- **iCloud Calendar (optional):** your events on the timeline of each day, read only.
+
+## Start
+
+1. Select the sun icon in the ribbon, or run **HARU: Open today** from the command palette.
+2. Choose a PIN of 6 to 32 digits for your journal.
+3. Write, add a goal or to-do, or start a session. The timer, goals and to-dos work without the PIN.
+
+Commands: **Open today**, **Open session mode**, **Start or stop focus**, **Lock journal**. To change the PIN, go to **Settings → HARU**.
+
+> [!WARNING]
+> A forgotten PIN cannot be recovered, and neither can the journal it protects.
+
+## Your data
+
+HARU keeps its records in a folder named `HARU` in your vault, so they stay when you uninstall the plugin. Include this folder in your backups. If you sync your vault, check that your sync service copies `.json` files.
+
+| File | Contents | Encrypted |
+| --- | --- | --- |
+| `HARU/diary.json` | Journal entries | Yes, with your PIN |
+| `HARU/plans.json` | Goals and to-dos | **No** |
+| `HARU/sessions.json` | Focus sessions, their names, and daily goals | **No** |
+
+Anyone who can open your vault folder can read your goals, to-dos and sessions. Keep anything private in the journal.
+
+The journal is encrypted with AES-256-GCM, using a key made from your PIN with scrypt. It locks when you leave the tab or the window, and after 5 minutes without activity. A short PIN can be guessed by someone who has a copy of the file, so use a longer one for sensitive entries.
+
+The plugin's own `data.json` holds your iCloud account name and the calendars you hid, if you connect iCloud.
+
+## Network use
+
+HARU makes no network requests unless you connect iCloud Calendar. There is no telemetry, and HARU has no server or account of its own.
+
+If you connect it, HARU contacts Apple's iCloud calendar servers (`caldav.icloud.com` and the iCloud server Apple assigns to your account) to read your calendars and events, so that it can show them on the timeline. It sends your Apple account email and an app-specific password to sign in. It never adds, changes or deletes events.
+
+- You need Obsidian 1.11.4 or later, and an [app-specific password](https://support.apple.com/102654) from Apple. Do not use your normal Apple password.
+- The password is kept in Obsidian's secret storage, not in your vault.
+- Events are kept in memory only.
+- To connect or disconnect, open HARU and select the settings icon at the bottom of its sidebar.
+
+## Build
+
+`main.js` is made from the files in `src`. There is nothing to install.
+
+```
+node build.js
+node test/storage.js
+```
+
+To install it by hand, copy `main.js`, `manifest.json` and `styles.css` to `.obsidian/plugins/haru` in your vault.
+
+## License
+
+HARU is under the [MIT License](LICENSE). It includes [ical.js](https://github.com/kewisch/ical.js) 2.2.1 by Philipp Kewisch and contributors, unchanged, under the [Mozilla Public License 2.0](licenses/ical.js-MPL-2.0.txt). Icons come from [Lucide](https://lucide.dev) through Obsidian and are not included here.

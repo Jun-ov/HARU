@@ -1,0 +1,9 @@
+{
+  "id": "haru",
+  "name": "HARU",
+  "version": "2.3.0",
+  "minAppVersion": "1.7.2",
+  "description": "One day in one place: a PIN-locked journal, goals and to-dos, and focus sessions.",
+  "author": "Jun-ov",
+  "isDesktopOnly": true
+}
