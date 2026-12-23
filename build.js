@@ -5,6 +5,8 @@ fs.writeFileSync(__dirname + '/main.js', `/*
 HARU, copyright (c) 2026 Jun-ov. All rights reserved, see LICENSE in the repository. Not open source.
 Includes ical.js 2.2.1, Mozilla Public License 2.0, https://github.com/kewisch/ical.js
 */
+${read('storage.js')}
+${read('crypto.js')}
 ${read('core.js')}
 const ICAL = (() => {
 const module = {exports: {}}, exports = module.exports

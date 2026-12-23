@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5.0
+
+- HARU now works on phones and tablets as well as computers. It reads and writes its files through Obsidian's Vault API, and nothing in it needs a computer any more. Your files and your PIN stay the same, and version 2.4.1 can still open them.
+- On a phone, the **HARU** folder in Obsidian's file list holds Dashboard, Day, Look back and Settings. Choose one to open that page. The same pages, and **Lock journal**, are in the ⋮ menu at the top.
+- **Look back** is now hidden completely while the journal is locked, including the goals and focus time of past years.
+- A layout made for phone screens.
+- Changes that arrive through sync while HARU is open appear by themselves. They are combined with yours instead of being overwritten, and if one journal entry was changed in two places, both versions are kept in it.
+- HARU keeps the last good copy of each file in `HARU/backup`.
+- A save that fails is tried again until it works.
+
 ## 2.4.1
 
 - HARU is no longer open source. It is still free to install and use, and the source code can still be read, but it may not be redistributed or reused without permission. See the LICENSE file. Versions 2.3.0 and 2.4.0 stay under the MIT License.

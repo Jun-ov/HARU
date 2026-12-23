@@ -1,8 +1,9 @@
 // The whole interface. It knows nothing about Obsidian or files: `host` supplies those.
 //
-// host.focus    {data:{sessions,goals,kinds}, save()->bool}
-// host.plans    {data:{plans}, save()->bool}
-// host.journal  {exists(), open, entries, unlock(pin), create(pin), save()->bool, lock()}
+// host.focus    {data:{sessions,goals,kinds}, save()}
+// host.plans    {data:{plans}, save()}
+// host.journal  {exists(), open, entries, unlock(pin), create(pin), save(), lock()}
+// save() is a promise of whether it worked. Changes show at once; `refresh` redraws after a change made elsewhere.
 // host.icon(el,name)
 function createApp(root, host) {
   const doc = root.ownerDocument, win = doc.defaultView
@@ -95,8 +96,9 @@ function createApp(root, host) {
     adding: null, kind: null, setup: [], typeText: '', typeColor: null, typeError: '', draft: '', planKind: 'To-do', planText: '', planDue: null,
     edits: new Map(), last: Date.now()
   }
-  let dirty = false, pending = null, live = [], frame = 0, dead = false
+  let dirty = false, pending = null, live = [], frame = 0, dead = false, stale = false, unlocking = false, syncEntry = null
   const cleanup = []
+  const onPhone = () => doc.body.classList.contains('is-phone')
 
   // ---------- DOM ----------
   function h(tag, props, ...kids) {
@@ -140,8 +142,10 @@ function createApp(root, host) {
 
   const rail = h('nav', {class: 'hm-rail', 'aria-label': 'Sections'}), page = h('div', {class: 'hm-page'})
   const tip = h('div', {class: 'hm-tip', hidden: true})
+  let tipTimer
   function hover(el, lines) {
     el.addEventListener('pointerenter', () => {
+      clearTimeout(tipTimer)
       tip.replaceChildren(...lines().map((t, i) => typeof t === 'string' ? h(i ? 'span' : 'b', null, t) : t))
       tip.hidden = false
       const box = page.getBoundingClientRect(), at = el.getBoundingClientRect()
@@ -150,7 +154,12 @@ function createApp(root, host) {
       tip.style.left = x + 'px'
       tip.style.top = page.scrollTop + root.scrollTop + (above > 4 ? above : at.bottom - box.top + 6) + 'px'
     })
-    el.addEventListener('pointerleave', () => { tip.hidden = true })
+    // A finger leaves as soon as it taps, so what it opened stays for a moment.
+    el.addEventListener('pointerleave', e => {
+      clearTimeout(tipTimer)
+      if (e.pointerType === 'mouse') tip.hidden = true
+      else tipTimer = setTimeout(() => { tip.hidden = true }, 2500)
+    })
   }
 
   const toastBox = h('div', {class: 'hm-toast', role: 'status'})
@@ -264,32 +273,30 @@ function createApp(root, host) {
   }
 
   // ---------- saving ----------
+  // Saving runs in the background. What could not be saved stays on screen and is tried again.
   function saveJournal() {
     clearTimeout(pending)
-    if (!journal.open || !dirty) return true
-    const ok = journal.save()
-    if (ok) dirty = false
-    else toast('The journal could not be saved. Check disk access. Unsaved edits are lost when it locks.')
-    const status = root.querySelector('.hm-saved')
-    if (status) status.textContent = ok ? 'Saved' : 'Not saved'
-    return ok
+    if (!journal.open || !dirty) return
+    dirty = false
+    journal.save().then(ok => {
+      if (!ok) {
+        toast('The journal could not be saved. HARU keeps trying, but unsaved edits are lost when it locks.')
+        if (dead || !journal.open) return
+        dirty = true
+        clearTimeout(pending)
+        pending = setTimeout(saveJournal, 10000)
+      }
+      const status = root.querySelector('.hm-saved')
+      if (status && (!ok || !dirty)) status.textContent = ok ? 'Saved' : 'Not saved'
+    })
   }
   function touchJournal(delay) {
     dirty = true
     clearTimeout(pending)
-    if (delay) pending = setTimeout(saveJournal, delay)
-    else saveJournal()
+    pending = setTimeout(saveJournal, delay)
   }
-  function saveFocus() {
-    const ok = focus.save()
-    if (!ok) toast('Sessions could not be saved. Check disk access.')
-    return ok
-  }
-  function savePlans() {
-    const ok = host.plans.save()
-    if (!ok) toast('Goals and to-dos could not be saved. Check disk access.')
-    return ok
-  }
+  const saveFocus = () => { focus.save().then(ok => { if (!ok) toast('Sessions are not saved yet. HARU keeps trying while Obsidian is open.') }) }
+  const savePlans = () => { host.plans.save().then(ok => { if (!ok) toast('Goals and to-dos are not saved yet. HARU keeps trying while Obsidian is open.') }) }
   function lock() {
     if (!journal.open) return
     saveJournal()
@@ -304,7 +311,7 @@ function createApp(root, host) {
     if (active()) return
     if (isNew()) return render()
     focus.data.sessions.unshift({start: Date.now(), end: null, category: chosen(), note: state.draft.trim(), breaks: []})
-    if (!saveFocus()) { focus.data.sessions.shift(); return }
+    saveFocus()
     state.draft = ''
     if (state.date !== dayOf()) setDate(dayOf())
     else render()
@@ -333,20 +340,19 @@ function createApp(root, host) {
   }
   function trash(s) {
     s.deleted = Date.now()
-    if (!saveFocus()) delete s.deleted
+    saveFocus()
     render()
   }
   function restore(s) {
     if (overlaps(s.start, s.end, s)) return toast('Another session already covers that time.')
-    const old = s.deleted
     delete s.deleted
-    if (!saveFocus()) s.deleted = old
+    saveFocus()
     render()
   }
 
   function setDate(date) {
     if (!/^\d{4}-/.test(date) || date < '0001-01-01') return
-    if (!saveJournal()) return
+    saveJournal()
     state.date = date
     state.adding = null
     render()
@@ -354,18 +360,20 @@ function createApp(root, host) {
 
   // ---------- sidebar and date ----------
   function show(view) {
-    if (!saveJournal()) return
+    saveJournal()
     if (view !== 'settings' && !state.cloud?.busy) state.cloud = null
     Object.assign(state, {typeText: '', typeColor: null, typeError: ''})
     state.view = view
     render()
     page.scrollTop = 0
+    host.turned?.(view)
   }
   function openDay(date) {
-    if (!saveJournal()) return
+    saveJournal()
     state.view = 'day'
     setDate(date)
     page.scrollTop = 0
+    host.turned?.('day')
   }
   function paintRail() {
     const item = (name, label, onclick, current) => h('button', {type: 'button', 'aria-label': label, 'data-label': label, 'aria-current': current ? 'page' : null, onclick}, icon(name))
@@ -503,6 +511,7 @@ function createApp(root, host) {
     const form = h('form', {class: 'hm-gate'}, icon('lock'),
       h('h2', null, setup ? 'Choose a PIN for your journal' : 'Journal locked'),
       h('p', null, setup ? 'Entries are encrypted with it. A forgotten PIN cannot be recovered.' : where),
+      setup && h('p', null, 'Already use HARU on another device? Let this vault finish syncing first, and unlock with that PIN.'),
       h('div', {class: 'hm-line'}, first, second, go), error)
     form.onsubmit = async e => {
       e.preventDefault()
@@ -511,13 +520,19 @@ function createApp(root, host) {
       if (setup && first.value !== second.value) { error.textContent = 'The PINs do not match.'; return }
       go.disabled = true
       error.textContent = ''
+      const label = go.textContent
+      go.textContent = setup ? 'Creating…' : 'Unlocking…'
+      unlocking = true
       const ok = setup ? await journal.create(first.value) : await journal.unlock(first.value)
+      unlocking = false
+      go.textContent = label
       if (dead || !form.isConnected) { journal.lock(); return }
       go.disabled = false
       if (ok) {
         state.last = Date.now()
         render()
-        root.querySelector('.hm-write textarea')?.focus({preventScroll: true})
+        // On a phone this would open the keyboard, even just to read.
+        if (!onPhone()) root.querySelector('.hm-write textarea')?.focus({preventScroll: true})
       } else {
         error.textContent = setup ? 'The journal could not be created. Check file access.' : 'Wrong PIN, or the journal file is unreadable.'
         first.value = ''
@@ -615,7 +630,7 @@ function createApp(root, host) {
     const writing = h('div', {class: 'hm-writing'})
     pane.append(h('div', {class: 'hm-lists'}, ...planLists(date).filter(Boolean), composer()), writing)
     if (!journal.open) {
-      writing.append(gate('Everything else keeps working while it is locked.'))
+      writing.append(gate('Goals, to-dos and the timer keep working.'))
       return pane
     }
     const area = h('textarea', {placeholder: 'What would you like to remember?', 'aria-label': 'Journal entry', spellcheck: 'false', value: journal.entries[date] || ''})
@@ -623,11 +638,31 @@ function createApp(root, host) {
     const mirror = () => { grow.dataset.text = area.value + '\n' }
     mirror()
     const saved = h('small', {class: 'hm-saved', role: 'status'}, area.value ? 'Saved' : '')
+    // An edit from another device lands in the open entry too, but never in the middle of composing a letter.
+    let shown = area.value, composing = false, other = null
+    const settleEntry = () => {
+      if (composing || other === null || !journal.open) return
+      const next = journal.entries[date] || '', at = area.selectionStart
+      other = null
+      shown = next
+      if (next === area.value) return
+      area.value = next
+      area.setSelectionRange(at, at)
+      mirror()
+    }
+    syncEntry = () => {
+      const now = journal.entries?.[date] || ''
+      if (now !== shown) { other = now; settleEntry() }
+    }
+    area.addEventListener('compositionstart', () => { composing = true })
+    area.addEventListener('compositionend', () => { composing = false; settleEntry() })
     area.oninput = () => {
       if (!journal.open) return
       mirror()
-      if (area.value.trim()) journal.entries[date] = area.value
+      const text = other === null ? area.value : mergeText(shown, area.value, other)
+      if (text.trim()) journal.entries[date] = text
       else delete journal.entries[date]
+      if (other === null) shown = journal.entries[date] || ''
       saved.textContent = 'Saving…'
       touchJournal(400)
     }
@@ -721,7 +756,7 @@ function createApp(root, host) {
       const all = focus.data.sessions
       all.push(entry)
       all.sort((x, y) => y.start - x.start)
-      if (!saveFocus()) { all.splice(all.indexOf(entry), 1); return }
+      saveFocus()
       state.adding = null
       setDate(date.value)
     }}, dl, fl, tl, h('div', {class: 'wide'}, pickBox), note, h('small', {class: 'wide'}, 'An end time earlier than the start means the next day.'), error,
@@ -738,10 +773,9 @@ function createApp(root, host) {
       card.append(kindPicker(draft.kind, k => { draft.kind = k; render() }), area,
         h('div', {class: 'hm-line'}, h('span', {class: 'hm-gap'}), button('Cancel', () => { state.edits.delete(id); render() }),
           button('Save', () => {
-            const old = [s.note, s.category]
             s.note = draft.note.trim()
             s.category = draft.kind
-            if (!saveFocus()) { [s.note, s.category] = old; return }
+            saveFocus()
             state.edits.delete(id)
             render()
           }, 'primary')))
@@ -773,7 +807,7 @@ function createApp(root, host) {
             if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Confirm delete'; return }
             const all = focus.data.sessions, i = all.indexOf(s)
             all.splice(i, 1)
-            if (!saveFocus()) all.splice(i, 0, s)
+            saveFocus()
             render()
           }, 'danger')))))
       return pane
@@ -852,7 +886,7 @@ function createApp(root, host) {
       hit.addEventListener('click', () => pick(p))
     })
   }
-  // Always seven weekdays by 24 hours, so its shape stays the same and the period only changes what is averaged.
+  // Always seven weekdays by the whole day, so its shape stays the same and the period only changes what is averaged.
   function heatmap(days, kinds, now) {
     const from = bounds(days[0])[0], to = bounds(days.at(-1))[1], cells = Array.from({length: 7}, () => Array(24).fill(0)), seen = Array(7).fill(0)
     const weekday = d => (new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7
@@ -865,7 +899,9 @@ function createApp(root, host) {
         a = next
       }
     }
-    const names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], mean = cells.map((row, d) => row.map(v => v / seen[d]))
+    const names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], step = onPhone() ? 2 : 1
+    // A phone shows two hours in one square, so the squares are large enough to see and tap.
+    const mean = cells.map((row, d) => Array.from({length: 24 / step}, (_, i) => row.slice(i * step, (i + 1) * step).reduce((a, b) => a + b, 0) / seen[d]))
     const top = Math.max(...mean.flat()), hours = Array.from({length: 24}, (_, i) => cells.reduce((t, row) => t + row[i], 0)), best = hours.indexOf(Math.max(...hours))
     const color = kinds.length === 1 ? ink(kinds[0]) : 'var(--hm-ink)', level = n => `background:color-mix(in srgb, ${color} ${[0, 18, 40, 64, 90][n]}%, var(--hm-bg))`
     const hour = i => pad(i) + ':00'
@@ -874,7 +910,7 @@ function createApp(root, host) {
       h('div', {class: 'hm-heat', role: 'img', 'aria-label': 'Average focus by weekday and hour'},
         mean.map((row, d) => [h('span', null, names[d].slice(0, 3)), row.map((v, i) => {
           const el = h('i', v > 0 && {style: level(Math.max(1, Math.ceil(v / top * 4)))})
-          hover(el, () => [v > 0 ? short(v) + (seen[d] > 1 ? ' on average' : ' focus') : 'No focus', `${names[d]}, ${hour(i)} – ${hour(i + 1)}`])
+          hover(el, () => [v > 0 ? short(v) + (seen[d] > 1 ? ' on average' : ' focus') : 'No focus', `${names[d]}, ${hour(i * step)} – ${hour((i + 1) * step)}`])
           return el
         })]).flat(2),
         h('span'), [0, 6, 12, 18].map(n => h('span', {class: 'hour'}, pad(n)))),
@@ -981,7 +1017,9 @@ function createApp(root, host) {
   }
 
   function lookBack() {
-    const locked = !journal.open && h('div', {class: 'hm-journal'}, gate('Unlock it to read what you wrote on this day in other years.'))
+    const locked = !journal.open && h('div', {class: 'hm-journal'}, gate('Unlock it to look back at this day in other years.'))
+    // Past days are part of the journal, so none of them shows while it is locked.
+    if (locked && journal.exists()) return locked
     const years = otherYears()
     if (!years.length) return locked || h('p', {class: 'hm-empty big'}, `Nothing on ${pretty(state.date, {month: 'long', day: 'numeric'})} in other years yet. What you write today will appear here next year.`)
     return h('div', {class: 'hm-years'}, locked, years.map(d => {
@@ -996,10 +1034,8 @@ function createApp(root, host) {
 
   // ---------- focus types ----------
   function saveKinds(next) {
-    const old = focus.data.kinds
     focus.data.kinds = next
-    if (saveFocus()) return true
-    focus.data.kinds = old
+    saveFocus()
   }
   function openColors(anchor, value, pick) {
     if (popover?.anchor === anchor) return closePopover(true)
@@ -1144,13 +1180,14 @@ function createApp(root, host) {
       // A name typed but not added counts too.
       const list = state.typeText.trim() ? withKind(state.setup, state.typeText, state.typeColor) : state.setup
       if (typeof list === 'string' || !list.length) { state.typeError = typeof list === 'string' ? list : 'Add at least one type.'; return render() }
-      if (!saveKinds(list)) return
+      saveKinds(list)
       Object.assign(state, {setup: [], typeText: '', typeColor: null, typeError: ''})
       render()
       page.scrollTop = 0
     }
     return h('div', {class: 'hm-setup'}, h('h1', null, 'What do you focus on?'),
       h('p', null, 'Add the kinds of work you want to time and give each a color. You can change them later in Settings.'),
+      h('p', null, 'Already use HARU on another device? Let this vault finish syncing first, and your records will appear here.'),
       kindEditor(state.setup, next => { state.setup = next; return true }, ['Study', 'Work', 'Reading', 'Writing', 'Side project', 'Exercise']),
       button('Start using HARU', finish, 'primary'))
   }
@@ -1218,9 +1255,8 @@ function createApp(root, host) {
     const el = h('div', {class: 'hm-ratio', role: 'dialog', 'aria-label': 'Pomodoro lengths'})
     const error = h('p', {class: 'hm-error', role: 'alert'})
     const set = next => {
-      const old = focus.data.pomodoro
       focus.data.pomodoro = next
-      if (!saveFocus()) focus.data.pomodoro = old
+      saveFocus()
       changed()
       paint()
     }
@@ -1348,6 +1384,8 @@ function createApp(root, host) {
     renderCleanup.forEach(f => f())
     renderCleanup = []
     live = []
+    syncEntry = null
+    stale = false
     tip.hidden = true
     closePopover()
     win.cancelAnimationFrame(frame)
@@ -1366,6 +1404,11 @@ function createApp(root, host) {
     }
     tick()
     page.scrollTop = y
+    // Many types scroll sideways on a phone: keep the chosen one in view.
+    for (const b of page.querySelectorAll('.hm-dash > .hm-date .hm-seg > [aria-pressed=true]')) {
+      const row = b.parentElement
+      row.scrollLeft = b.offsetLeft - row.offsetLeft - (row.clientWidth - b.offsetWidth) / 2
+    }
     // Rebuilding drops keyboard focus: give it back to the same control, or to the app.
     if (was) {
       const name = el => el.getAttribute('aria-label') || el.textContent
@@ -1373,7 +1416,16 @@ function createApp(root, host) {
       ;(same || root).focus({preventScroll: true})
     }
   }
+  // Records changed on another device. Waits while something is being typed or chosen, which a redraw would interrupt.
+  function refresh() {
+    if (dead) return
+    if (journal.open) syncEntry?.()
+    const at = doc.activeElement
+    stale = unlocking || !!popover || root.contains(at) && at.matches('input, textarea')
+    if (!stale) render()
+  }
   function tick() {
+    if (stale) refresh()
     if (journal.open && Date.now() - state.last >= LOCK_AFTER) return lock()
     const now = Date.now()
     for (const f of live) f(now)
@@ -1410,7 +1462,8 @@ function createApp(root, host) {
   render()
 
   return {
-    lock, render, stop, togglePause,
+    lock, render, refresh, stop, togglePause, show,
+    view: () => state.view,
     toggle: () => active() ? stop() : start(),
     immerse: () => { state.immersive = true; render() },
     destroy() {

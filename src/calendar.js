@@ -56,7 +56,7 @@ class CloudCalendar {
     if (protocol !== 'https:' || !/(^|\.)icloud\.com(\.cn)?$/.test(hostname)) throw Error('Unexpected address')
     const response = await this.request({
       url, method, throw: false, contentType: 'application/xml; charset=utf-8', body: '<?xml version="1.0" encoding="utf-8"?>' + body,
-      headers: {Authorization: 'Basic ' + Buffer.from(login.account + ':' + login.password).toString('base64'), Depth: String(depth)}
+      headers: {Authorization: 'Basic ' + encode(utf8(login.account + ':' + login.password)), Depth: String(depth)}
     })
     if (response.status === 401 || response.status === 403) throw Object.assign(Error('refused'), {refused: true})
     if (response.status >= 300) throw Error('iCloud answered ' + response.status)
