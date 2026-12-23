@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.1
+
+- HARU is no longer open source. It is still free to install and use, and the source code can still be read, but it may not be redistributed or reused without permission. See the LICENSE file. Versions 2.3.0 and 2.4.0 stay under the MIT License.
+- Nothing in the app itself has changed.
+
 ## 2.4.0
 
 - Choose your own focus types. The first start asks what you want to time and in which colors, and HARU's Settings lets you add, rename, recolor and delete types later. If you already have sessions, you keep Academic and Project and nothing you recorded changes.
