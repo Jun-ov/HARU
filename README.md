@@ -66,4 +66,6 @@ To install it by hand, copy `main.js`, `manifest.json` and `styles.css` to `.obs
 
 ## License
 
-HARU is under the [MIT License](LICENSE). It includes [ical.js](https://github.com/kewisch/ical.js) 2.2.1 by Philipp Kewisch and contributors, unchanged, under the [Mozilla Public License 2.0](licenses/ical.js-MPL-2.0.txt). Icons come from [Lucide](https://lucide.dev) through Obsidian and are not included here.
+HARU is **not open source**. It is free to install and use, and its source code is here to read and check, but you may not redistribute it or reuse its code without permission. See the [license](LICENSE). Versions 2.3.0 and 2.4.0 were released under the MIT License and stay under it.
+
+HARU includes [ical.js](https://github.com/kewisch/ical.js) 2.2.1 by Philipp Kewisch and contributors, unchanged, under the [Mozilla Public License 2.0](licenses/ical.js-MPL-2.0.txt). Icons come from [Lucide](https://lucide.dev) through Obsidian and are not included here.

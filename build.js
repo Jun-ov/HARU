@@ -2,7 +2,7 @@
 const fs = require('fs')
 const read = name => fs.readFileSync(__dirname + '/src/' + name, 'utf8')
 fs.writeFileSync(__dirname + '/main.js', `/*
-HARU, MIT License. Source: src/ in the repository.
+HARU, copyright (c) 2026 Jun-ov. All rights reserved, see LICENSE in the repository. Not open source.
 Includes ical.js 2.2.1, Mozilla Public License 2.0, https://github.com/kewisch/ical.js
 */
 ${read('core.js')}
