@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.0
+
+- **Send feedback:** a new icon between the lock and the settings, and a section at the bottom of Settings on a phone. Write what is missing or doesn't work and send it to the developer. Only your text and HARU's version are sent, and only when you press Send. See *Network use* in the README.
+
 ## 2.5.0
 
 - HARU now works on phones and tablets as well as computers. It reads and writes its files through Obsidian's Vault API, and nothing in it needs a computer any more. Your files and your PIN stay the same, and version 2.4.1 can still open them.

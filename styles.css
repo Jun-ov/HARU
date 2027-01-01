@@ -72,6 +72,16 @@
 .hm-rail button:focus-visible:not([aria-current])::after { opacity: 1; }
 @media (hover: hover) { .hm-rail button:hover:not([aria-current])::after { opacity: 1; } }
 
+/* Feedback, opened from the sidebar */
+.hm { position: relative; }
+.hm-feedback.pop { position: absolute; z-index: 13; left: 70px; bottom: 14px; width: 340px; max-width: calc(100% - 82px); max-height: calc(100% - 28px); overflow: auto; padding: 16px; border-radius: 14px; background: var(--hm-bg); border: 1px solid var(--hm-line); box-shadow: 0 10px 32px rgb(0 0 0 / .16); }
+.hm-feedback form { display: grid; gap: 12px; margin-top: 12px; }
+.hm-feedback form > p { font-size: 13px; line-height: 1.45; color: var(--hm-dim); }
+.hm-feedback form > .hm-error { color: var(--text-error); }
+.hm .hm-feedback .hm-b:disabled { opacity: .35; cursor: default; }
+.hm .hm-rail button[aria-expanded=true] { background: var(--background-modifier-hover); color: var(--hm-ink); }
+.hm .hm-rail button[aria-expanded=true]::after { opacity: 0; }
+
 /* Date */
 .hm main { display: block; max-width: 1240px; margin: auto; padding: 22px clamp(16px, 3cqw, 36px) 56px; }
 .hm-date { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; justify-content: space-between; }

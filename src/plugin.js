@@ -6,6 +6,8 @@ const TYPE = 'haru-diary'
 const FOLDER = 'HARU'
 // On a phone there is no room for HARU's sidebar. Its pages are files in the vault's HARU folder instead, opened from Obsidian's own file list.
 const EXT = 'haru'
+// Where feedback goes, only when someone presses Send. Nothing else in HARU uses this address.
+const FEEDBACK = 'https://baro.baro-focus.workers.dev/haru/feedback'
 const PAGES = {Dashboard: 'dashboard', Day: 'day', 'Look back': 'years', Settings: 'settings'}
 const ICON = {dashboard: 'layout-dashboard', day: 'sun', years: 'history', settings: 'settings'}
 const pagePath = name => `${FOLDER}/${name}.${EXT}`
@@ -51,7 +53,7 @@ class AppView extends FileView {
     }
     if (this.closed) return
     const doc = this.contentEl.ownerDocument, win = doc.defaultView
-    this.ui = createApp(this.contentEl, {focus: plugin.focus, plans: plugin.plans, journal: plugin.journal, calendar: plugin.calendar, icon: setIcon, turned: page => this.turned(page)})
+    this.ui = createApp(this.contentEl, {focus: plugin.focus, plans: plugin.plans, journal: plugin.journal, calendar: plugin.calendar, feedback: text => plugin.feedback(text), icon: setIcon, turned: page => this.turned(page)})
     this.turn()
     // Leaving the tab or the window locks the journal. The timer keeps running.
     const leave = () => this.ui?.lock()
@@ -139,6 +141,11 @@ module.exports = class Haru extends Plugin {
     const {vault} = this.app
     if (!vault.getFolderByPath(FOLDER)) await vault.createFolder(FOLDER)
     for (const name of Object.keys(PAGES)) if (!vault.getFileByPath(pagePath(name))) await vault.create(pagePath(name), `Opens ${name} in HARU.\n`)
+  }
+  // The text and HARU's version, nothing else.
+  async feedback(text) {
+    const r = await requestUrl({url: FEEDBACK, method: 'POST', contentType: 'application/json', body: JSON.stringify({text, version: this.manifest.version}), throw: false})
+    return r.status === 200 ? '' : r.status === 429 ? 'Too many messages right now. Try again later.' : 'Try again later.'
   }
   onunload() { this.focus.close(); this.plans.close() }
   saved() { return Promise.all([this.journal, this.focus, this.plans].map(f => f.queue)) }

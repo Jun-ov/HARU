@@ -5,6 +5,7 @@
 // host.journal  {exists(), open, entries, unlock(pin), create(pin), save(), lock()}
 // save() is a promise of whether it worked. Changes show at once; `refresh` redraws after a change made elsewhere.
 // host.icon(el,name)
+// host.feedback(text)  sends it, and is a promise of what went wrong: '' when nothing did
 function createApp(root, host) {
   const doc = root.ownerDocument, win = doc.defaultView
   const focus = host.focus, journal = host.journal, calendar = host.calendar
@@ -94,7 +95,7 @@ function createApp(root, host) {
   const state = {
     date: dayOf(), view: 'day', range: 7, end: null, only: null, chart: 'lines', immersive: false, trash: false,
     adding: null, kind: null, setup: [], typeText: '', typeColor: null, typeError: '', draft: '', planKind: 'To-do', planText: '', planDue: null,
-    edits: new Map(), last: Date.now()
+    edits: new Map(), feedback: {text: '', busy: false, error: ''}, last: Date.now()
   }
   let dirty = false, pending = null, live = [], frame = 0, dead = false, stale = false, unlocking = false, syncEntry = null
   const cleanup = []
@@ -375,6 +376,7 @@ function createApp(root, host) {
     page.scrollTop = 0
     host.turned?.('day')
   }
+  let feedbackButton
   function paintRail() {
     const item = (name, label, onclick, current) => h('button', {type: 'button', 'aria-label': label, 'data-label': label, 'aria-current': current ? 'page' : null, onclick}, icon(name))
     const views = list => h('div', null, list.map(([id, name, label]) => item(name, label, () => show(id), state.view === id)))
@@ -386,7 +388,60 @@ function createApp(root, host) {
           if (state.view === 'dashboard' || state.view === 'settings') show('day')
           root.querySelector('.hm-gate input')?.focus()
         }),
+        feedbackButton = item('message-square', 'Send feedback', openFeedback),
         item('settings', 'Settings', () => show('settings'), state.view === 'settings')))
+  }
+
+  // ---------- feedback ----------
+  // What is typed lives in state, so closing the form, or the journal locking, does not lose it.
+  let paintFeedback = () => {}
+  function feedbackForm() {
+    const form = state.feedback
+    const text = h('textarea', {rows: '5', maxlength: '1000', placeholder: 'What is missing, or doesn\u2019t work?', 'aria-label': 'Your feedback', value: form.text})
+    const error = h('p', {class: 'hm-error', role: 'alert'}), send = h('button', {type: 'submit', class: 'hm-b primary'})
+    const paint = paintFeedback = () => {
+      text.readOnly = form.busy
+      send.disabled = form.busy || !form.text.trim()
+      send.textContent = form.busy ? 'Sending' : 'Send'
+      error.textContent = form.error
+      if (text.value !== form.text) text.value = form.text
+    }
+    text.oninput = () => { form.text = text.value; form.error = ''; paint() }
+    const el = h('form', {
+      onsubmit: async e => {
+        e.preventDefault()
+        if (form.busy || !form.text.trim()) return
+        Object.assign(form, {busy: true, error: ''})
+        paint()
+        const problem = await host.feedback(form.text.trim()).catch(() => 'Check your connection and try again.')
+        form.busy = false
+        if (dead) return
+        if (!problem) {
+          form.text = ''
+          if (popover?.anchor === feedbackButton) closePopover(true)
+          toast('Feedback sent. Thank you.')
+        } else {
+          form.error = 'Not sent. ' + problem
+          if (!root.querySelector('.hm-feedback')) toast('Your feedback was not sent. The text is kept in the form.')
+        }
+        paintFeedback()
+      }
+    }, text, h('p', null, 'Sends only this text and your HARU version, never your journal or other records.'), error, h('div', {class: 'hm-line'}, h('span', {class: 'hm-gap'}), send))
+    text.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); el.requestSubmit() } }
+    paint()
+    return el
+  }
+  function openFeedback() {
+    if (popover?.anchor === feedbackButton) return closePopover(true)
+    closePopover()
+    const el = h('div', {class: 'hm-feedback pop', role: 'dialog', 'aria-label': 'Send feedback'}, h('h3', null, 'Send feedback'), feedbackForm())
+    // The arrows and T change the day elsewhere in the app.
+    el.onkeydown = e => { if (e.key !== 'Escape') e.stopPropagation() }
+    // Beside the sidebar, not in the page, which scrolls.
+    root.append(el)
+    popover = {el, anchor: feedbackButton}
+    feedbackButton.setAttribute('aria-expanded', 'true')
+    el.querySelector('textarea').focus({preventScroll: true})
   }
 
   function dateBar() {
@@ -1200,7 +1255,9 @@ function createApp(root, host) {
         kindEditor(allKinds(), saveKinds)),
       h('section', null, h('h2', null, 'iCloud Calendar'),
         h('p', null, 'Shows your events on the timeline of each day. It only reads: nothing in your calendar is ever changed.'),
-        calendar.status === 'off' ? cloudForm() : cloudStatus()))
+        calendar.status === 'off' ? cloudForm() : cloudStatus()),
+      // A phone has no sidebar to open it from.
+      onPhone() && h('section', {class: 'hm-feedback'}, h('h2', null, 'Send feedback'), feedbackForm()))
   }
   // The form lives in state, because leaving the window to copy a password locks the journal and redraws the page.
   function cloudForm() {
@@ -1387,6 +1444,7 @@ function createApp(root, host) {
     syncEntry = null
     stale = false
     tip.hidden = true
+    const writing = popover?.anchor === feedbackButton && !!popover
     closePopover()
     win.cancelAnimationFrame(frame)
     const fresh = isNew()
@@ -1415,6 +1473,7 @@ function createApp(root, host) {
       const same = was === root ? null : [...root.querySelectorAll(was.tagName)].find(el => name(el) === name(was) && el.type !== 'textarea')
       ;(same || root).focus({preventScroll: true})
     }
+    if (writing && !fresh && !state.immersive && !onPhone()) openFeedback()
   }
   // Records changed on another device. Waits while something is being typed or chosen, which a redraw would interrupt.
   function refresh() {

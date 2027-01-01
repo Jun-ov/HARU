@@ -10,6 +10,7 @@ HARU opens in its own tab in Obsidian and works on computers, phones and tablets
 - **Focus sessions:** time your work by type, take breaks, and add or correct sessions afterwards. You choose the types and their colors at the first start and in HARU's own Settings. A daily focus goal counts all of them. Session mode shows a full-screen timer with a graph and Pomodoro lengths you can change.
 - **Dashboard:** the last 7, 30 or 90 days: daily totals, streak, the hours you focus in, your top five sessions, and open goals and to-dos.
 - **Look back:** what you wrote and did on the same day in other years.
+- **Send feedback:** the speech bubble above the settings icon, or the bottom of **Settings** on a phone. It goes straight to the developer.
 - **iCloud Calendar (optional):** your events on the timeline of each day, read only.
 
 ## Start
@@ -54,7 +55,13 @@ The plugin's own `data.json` holds your iCloud account name and the calendars yo
 
 ## Network use
 
-HARU makes no network requests unless you connect iCloud Calendar. There is no telemetry, and HARU has no server or account of its own.
+HARU makes network requests in two cases only: when you send feedback, and when you connect iCloud Calendar. There is no telemetry and no account.
+
+### Feedback
+
+When you write something in **Send feedback** and press **Send**, HARU sends that text and its own version number to the developer's server, `baro.baro-focus.workers.dev`, which runs on Cloudflare and is shared with the developer's other plugin, BARO. The server stores the text, the version and the time, and passes the text and version on to the developer through Telegram. Your name, vault, IP address and records are not stored with it, so the developer cannot reply unless you write how to reach you. Cloudflare sees your IP address, as with any web request, and it is used to limit how often one address can send.
+
+### iCloud Calendar
 
 If you connect it, HARU contacts Apple's iCloud calendar servers (`caldav.icloud.com` and the iCloud server Apple assigns to your account) to read your calendars and events, so that it can show them on the timeline. It sends your Apple account email and an app-specific password to sign in. It never adds, changes or deletes events.
 
